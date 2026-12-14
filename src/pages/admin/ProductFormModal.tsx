@@ -30,7 +30,7 @@ export default function ProductFormModal({
 }: ProductFormModalProps) {
   const { lang } = useApp();
   const t = ADMIN_TRANSLATIONS[lang].productForm;
-  const { addProduct, updateProduct, brands, addBrand } = useProducts();
+  const { products, addProduct, updateProduct, brands, addBrand, renameBrand, deleteBrand } = useProducts();
   const { categories } = useCategories();
   const { usdRate } = useCurrency();
 
@@ -46,6 +46,10 @@ export default function ProductFormModal({
   const [newBrandInput, setNewBrandInput] = useState("");
   const [showAddBrandInline, setShowAddBrandInline] = useState(false);
   const [brandSuccessMsg, setBrandSuccessMsg] = useState("");
+  const [brandErrorMsg, setBrandErrorMsg] = useState("");
+  const [editingBrand, setEditingBrand] = useState<string | null>(null);
+  const [editingBrandValue, setEditingBrandValue] = useState("");
+  const [brandActionLoading, setBrandActionLoading] = useState(false);
   const brandDropdownRef = useRef<HTMLDivElement>(null);
 
   // Click outside to close brand dropdown
@@ -53,6 +57,9 @@ export default function ProductFormModal({
     function handleClickOutside(event: MouseEvent) {
       if (brandDropdownRef.current && !brandDropdownRef.current.contains(event.target as Node)) {
         setBrandDropdownOpen(false);
+        setEditingBrand(null);
+        setEditingBrandValue("");
+        setBrandErrorMsg("");
       }
     }
     if (brandDropdownOpen) {
@@ -85,6 +92,82 @@ export default function ProductFormModal({
         : `Бренд «${trimmed}» сохранен и синхронизирован со всем сайтом!`
     );
     setTimeout(() => setBrandSuccessMsg(""), 3500);
+  };
+
+  const handleSaveEditedBrand = async (oldName: string, newName: string) => {
+    const trimmed = newName.trim();
+    if (!trimmed || trimmed === "Без бренда") return;
+    if (trimmed === oldName) {
+      setEditingBrand(null);
+      setEditingBrandValue("");
+      return;
+    }
+
+    setBrandActionLoading(true);
+    setBrandErrorMsg("");
+    try {
+      await renameBrand(oldName, trimmed);
+      if (brand === oldName) {
+        setBrand(trimmed);
+      }
+      setEditingBrand(null);
+      setEditingBrandValue("");
+      setBrandSuccessMsg(
+        lang === "uz"
+          ? `«${oldName}» brendi «${trimmed}» ga o'zgartirildi!`
+          : `Бренд «${oldName}» переименован в «${trimmed}»!`
+      );
+      setTimeout(() => setBrandSuccessMsg(""), 3500);
+    } catch {
+      setBrandErrorMsg(
+        lang === "uz"
+          ? "Brendni tahrirlashda xatolik yuz berdi"
+          : "Не удалось переименовать бренд"
+      );
+    } finally {
+      setBrandActionLoading(false);
+    }
+  };
+
+  const handleDeleteBrand = async (brandName: string) => {
+    const usedCount = products.filter((p) => p.brand === brandName).length;
+    const confirmText =
+      usedCount > 0
+        ? lang === "uz"
+          ? `«${brandName}» brendini o'chirasizmi? ${usedCount} ta mahsulotda brend «Brendsiz» ga o'zgaradi.`
+          : `Удалить бренд «${brandName}»? У ${usedCount} товаров бренд будет заменен на «Без бренда».`
+        : lang === "uz"
+          ? `«${brandName}» brendini o'chirasizmi?`
+          : `Удалить бренд «${brandName}»?`;
+
+    if (!window.confirm(confirmText)) return;
+
+    setBrandActionLoading(true);
+    setBrandErrorMsg("");
+    try {
+      await deleteBrand(brandName);
+      if (brand === brandName) {
+        setBrand("Без бренда");
+      }
+      if (editingBrand === brandName) {
+        setEditingBrand(null);
+        setEditingBrandValue("");
+      }
+      setBrandSuccessMsg(
+        lang === "uz"
+          ? `«${brandName}» brendi o'chirildi.`
+          : `Бренд «${brandName}» удалён.`
+      );
+      setTimeout(() => setBrandSuccessMsg(""), 3500);
+    } catch {
+      setBrandErrorMsg(
+        lang === "uz"
+          ? "Brendni o'chirishda xatolik yuz berdi"
+          : "Не удалось удалить бренд"
+      );
+    } finally {
+      setBrandActionLoading(false);
+    }
   };
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const category = selectedCategories[0] || "";
@@ -1021,6 +1104,13 @@ export default function ProductFormModal({
                         </div>
                       )}
 
+                      {/* Brand Error */}
+                      {brandErrorMsg && (
+                        <div className="p-2 bg-red-50 border border-red-200 text-red-700 text-[11px] rounded-lg font-medium">
+                          {brandErrorMsg}
+                        </div>
+                      )}
+
                       {/* Brand List */}
                       <div className="max-h-48 overflow-y-auto space-y-1 pr-1">
                         {matchingBrands.length === 0 ? (
@@ -1039,24 +1129,121 @@ export default function ProductFormModal({
                         ) : (
                           matchingBrands.map((b) => {
                             const isSelected = brand === b;
+                            const isEditing = editingBrand === b;
+
+                            if (isEditing) {
+                              return (
+                                <div
+                                  key={b}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="flex items-center gap-1.5 p-1 bg-amber-50/80 border border-amber-200 rounded-lg"
+                                >
+                                  <input
+                                    type="text"
+                                    value={editingBrandValue}
+                                    onChange={(e) => setEditingBrandValue(e.target.value)}
+                                    disabled={brandActionLoading}
+                                    autoFocus
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleSaveEditedBrand(b, editingBrandValue);
+                                      } else if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        setEditingBrand(null);
+                                        setEditingBrandValue("");
+                                      }
+                                    }}
+                                    className="flex-1 min-w-0 text-xs px-2 py-1 bg-white border border-amber-300 rounded-md focus:outline-none focus:border-red-500 text-gray-900"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandActionLoading || !editingBrandValue.trim()}
+                                    onClick={() => handleSaveEditedBrand(b, editingBrandValue)}
+                                    title={lang === "uz" ? "Saqlash" : "Сохранить"}
+                                    className="px-2 py-1 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold rounded-md cursor-pointer shrink-0"
+                                  >
+                                    {brandActionLoading ? "..." : "✓"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={brandActionLoading}
+                                    onClick={() => {
+                                      setEditingBrand(null);
+                                      setEditingBrandValue("");
+                                    }}
+                                    title={lang === "uz" ? "Bekor qilish" : "Отмена"}
+                                    className="px-2 py-1 bg-gray-200 hover:bg-gray-300 text-gray-700 text-xs font-bold rounded-md cursor-pointer shrink-0"
+                                  >
+                                    ✕
+                                  </button>
+                                </div>
+                              );
+                            }
+
                             return (
-                              <button
+                              <div
                                 key={b}
-                                type="button"
-                                onClick={() => {
-                                  setBrand(b);
-                                  setBrandDropdownOpen(false);
-                                  setBrandSearchQuery("");
-                                }}
-                                className={`w-full text-left px-3 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${
+                                className={`group w-full rounded-lg text-xs flex items-center justify-between transition-colors ${
                                   isSelected
                                     ? "bg-red-600 text-white font-bold shadow-xs"
                                     : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
                                 }`}
                               >
-                                <span>{b}</span>
-                                {isSelected && <span>✓</span>}
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBrand(b);
+                                    setBrandDropdownOpen(false);
+                                    setBrandSearchQuery("");
+                                    setEditingBrand(null);
+                                  }}
+                                  className="flex-1 min-w-0 text-left px-3 py-1.5 flex items-center gap-2 cursor-pointer truncate"
+                                >
+                                  <span className="truncate">{b}</span>
+                                  {isSelected && <span className="shrink-0">✓</span>}
+                                </button>
+                                <div className="flex items-center gap-0.5 pr-1.5 shrink-0 opacity-80 group-hover:opacity-100">
+                                  <button
+                                    type="button"
+                                    disabled={brandActionLoading}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEditingBrand(b);
+                                      setEditingBrandValue(b);
+                                      setBrandErrorMsg("");
+                                    }}
+                                    title={lang === "uz" ? "Brendni tahrirlash" : "Редактировать бренд"}
+                                    className={`p-1 rounded-md transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? "hover:bg-red-700 text-white"
+                                        : "hover:bg-gray-200 text-gray-500 hover:text-gray-800"
+                                    }`}
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                                    </svg>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={brandActionLoading}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteBrand(b);
+                                    }}
+                                    title={lang === "uz" ? "Brendni o'chirish" : "Удалить бренд"}
+                                    className={`p-1 rounded-md transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? "hover:bg-red-700 text-white"
+                                        : "hover:bg-red-100 text-gray-400 hover:text-red-600"
+                                    }`}
+                                  >
+                                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                    </svg>
+                                  </button>
+                                </div>
+                              </div>
                             );
                           })
                         )}

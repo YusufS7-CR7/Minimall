@@ -7,6 +7,7 @@ import { T } from "@/data/translations";
 import type { Product, Lang } from "@/data/types";
 import StarRating from "./StarRating";
 import { formatPrice } from "@/utils/formatPrice";
+import { shareProductLink } from "@/utils/shareProduct";
 
 interface ProductCardProps {
   product: Product;
@@ -19,7 +20,7 @@ interface ProductCardProps {
  */
 const ProductCard = memo(function ProductCard({ product, lang }: ProductCardProps) {
   const t = T[lang];
-  const { addToCart, toggleFavorite, favorites } = useApp();
+  const { addToCart, toggleFavorite, favorites, showToast } = useApp();
   const { user, openAuthModal } = useAuth();
   const { usdRate } = useCurrency();
   const navigate = useNavigate();
@@ -27,6 +28,7 @@ const ProductCard = memo(function ProductCard({ product, lang }: ProductCardProp
   const isFav = favorites.includes(product.id);
   const [imgError, setImgError] = useState(false);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
+  const [shareCopied, setShareCopied] = useState(false);
   const galleryImages = (product.images && product.images.length > 0 ? product.images : [product.image]).filter(
     (img): img is string => Boolean(img && img.trim() !== "")
   );
@@ -86,6 +88,23 @@ const ProductCard = memo(function ProductCard({ product, lang }: ProductCardProp
     toggleFavorite(product.id);
   }, [user, openAuthModal, toggleFavorite, product.id]);
 
+  const handleShare = useCallback(async (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const res = await shareProductLink({
+      slug: product.slug,
+      title: name,
+      text: `${name} — Minimall`,
+    });
+    if (res.method === "clipboard") {
+      setShareCopied(true);
+      showToast(lang === "uz" ? "Mahsulot havolasi nusxalandi!" : "Ссылка на товар скопирована!");
+      setTimeout(() => setShareCopied(false), 2000);
+    } else if (res.method === "error") {
+      showToast(lang === "uz" ? "Havolani nusxalab bo'lmadi" : "Не удалось скопировать ссылку");
+    }
+  }, [product.slug, name, lang, showToast]);
+
   const handleAddToCart = useCallback(() => {
     if (!user) {
       openAuthModal("register");
@@ -114,6 +133,29 @@ const ProductCard = memo(function ProductCard({ product, lang }: ProductCardProp
         <svg className="w-4 h-4" fill={isFav ? "currentColor" : "none"} viewBox="0 0 24 24" stroke="currentColor">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
         </svg>
+      </button>
+
+      {/* Share button */}
+      <button
+        type="button"
+        onClick={handleShare}
+        aria-label={lang === "uz" ? "Mahsulot bilan ulashish" : "Поделиться товаром"}
+        title={lang === "uz" ? "Ulashish / havolani nusxalash" : "Поделиться / скопировать ссылку"}
+        className={`absolute top-12 right-2 z-10 w-9 h-9 rounded-full flex items-center justify-center transition-all backdrop-blur-md shadow-sm touch-manipulation cursor-pointer ${
+          shareCopied
+            ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
+            : "bg-white/80 text-gray-400 hover:text-red-500 hover:bg-white"
+        }`}
+      >
+        {shareCopied ? (
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+          </svg>
+        ) : (
+          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+          </svg>
+        )}
       </button>
 
       {/* Image — wrapped in Link for SEO crawlability */}

@@ -224,6 +224,8 @@ interface ProductsContextValue {
   getProductById: (id: number) => Product | undefined;
   brands: string[];
   addBrand: (brandName: string) => void;
+  renameBrand: (oldName: string, newName: string) => Promise<void>;
+  deleteBrand: (brandName: string) => Promise<void>;
   exportCatalog: () => void;
   importCatalog: (jsonString: string) => Promise<boolean>;
   refreshProducts: () => Promise<void>;
@@ -495,7 +497,7 @@ export function ProductsProvider({ children }: { children: ReactNode }) {
     };
   }, [fetchProducts]);
 
-  // ── Custom brands (still localStorage — lightweight, no table needed) ──────
+  // ── Custom & hidden brands (localStorage — lightweight, no table needed) ──
   const [customBrands, setCustomBrands] = useState<string[]>(() => {
     try {
       const stored = localStorage.getItem("minimall_custom_brands_v2");
@@ -509,9 +511,32 @@ export function ProductsProvider({ children }: { children: ReactNode }) {
     return [];
   });
 
+  const [hiddenBrands, setHiddenBrands] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem("minimall_hidden_brands_v1");
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {
+      console.error("Failed to load hidden brands from localStorage", e);
+    }
+    return [];
+  });
+
   const addBrand = useCallback((brandName: string) => {
     const trimmed = brandName.trim();
-    if (!trimmed) return;
+    if (!trimmed || trimmed === "Без бренда") return;
+    setHiddenBrands((prev) => {
+      if (!prev.includes(trimmed)) return prev;
+      const updated = prev.filter((b) => b !== trimmed);
+      try {
+        localStorage.setItem("minimall_hidden_brands_v1", JSON.stringify(updated));
+      } catch (e) {
+        console.error("Failed to save hidden brands to localStorage", e);
+      }
+      return updated;
+    });
     setCustomBrands((prev) => {
       if (prev.some((b) => b.toLowerCase() === trimmed.toLowerCase())) {
         return prev;
@@ -526,18 +551,125 @@ export function ProductsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const renameBrand = useCallback(async (oldName: string, newName: string) => {
+    const oldTrimmed = oldName.trim();
+    const newTrimmed = newName.trim();
+    if (!oldTrimmed || !newTrimmed || oldTrimmed === newTrimmed || newTrimmed === "Без бренда") {
+      return;
+    }
+
+    // Update all products with oldTrimmed brand in Supabase
+    const { error } = await supabase
+      .from("products")
+      .update({ brand: newTrimmed })
+      .eq("brand", oldTrimmed);
+
+    if (error) {
+      console.error("Failed to rename brand in Supabase:", error.message);
+      throw new Error(error.message);
+    }
+
+    // Update local products state & cache
+    setProducts((prev) => {
+      const next = prev.map((p) =>
+        p.brand === oldTrimmed ? { ...p, brand: newTrimmed } : p
+      );
+      saveCachedProducts(next);
+      try { localStorage.removeItem(CACHE_TS_KEY); } catch { /* ignore */ }
+      return next;
+    });
+
+    // Update customBrands
+    setCustomBrands((prev) => {
+      const filtered = prev.filter((b) => b !== oldTrimmed);
+      const exists = filtered.some((b) => b.toLowerCase() === newTrimmed.toLowerCase());
+      const updated = exists ? filtered : [...filtered, newTrimmed];
+      try {
+        localStorage.setItem("minimall_custom_brands_v2", JSON.stringify(updated));
+      } catch (e) {
+        console.error("Failed to save custom brands to localStorage", e);
+      }
+      return updated;
+    });
+
+    // Hide oldName if it is in INITIAL_BRANDS, and unhide newName
+    setHiddenBrands((prev) => {
+      const next = prev.filter((b) => b !== newTrimmed);
+      if (INITIAL_BRANDS.includes(oldTrimmed) && !next.includes(oldTrimmed)) {
+        next.push(oldTrimmed);
+      }
+      try {
+        localStorage.setItem("minimall_hidden_brands_v1", JSON.stringify(next));
+      } catch (e) {
+        console.error("Failed to save hidden brands to localStorage", e);
+      }
+      return next;
+    });
+  }, []);
+
+  const deleteBrand = useCallback(async (brandName: string) => {
+    const trimmed = brandName.trim();
+    if (!trimmed || trimmed === "Без бренда") return;
+
+    const { error } = await supabase
+      .from("products")
+      .update({ brand: "Без бренда" })
+      .eq("brand", trimmed);
+
+    if (error) {
+      console.error("Failed to delete brand in Supabase:", error.message);
+      throw new Error(error.message);
+    }
+
+    setProducts((prev) => {
+      const next = prev.map((p) =>
+        p.brand === trimmed ? { ...p, brand: "Без бренда" } : p
+      );
+      saveCachedProducts(next);
+      try { localStorage.removeItem(CACHE_TS_KEY); } catch { /* ignore */ }
+      return next;
+    });
+
+    setCustomBrands((prev) => {
+      const updated = prev.filter((b) => b !== trimmed);
+      try {
+        localStorage.setItem("minimall_custom_brands_v2", JSON.stringify(updated));
+      } catch (e) {
+        console.error("Failed to save custom brands to localStorage", e);
+      }
+      return updated;
+    });
+
+    if (INITIAL_BRANDS.includes(trimmed)) {
+      setHiddenBrands((prev) => {
+        if (prev.includes(trimmed)) return prev;
+        const updated = [...prev, trimmed];
+        try {
+          localStorage.setItem("minimall_hidden_brands_v1", JSON.stringify(updated));
+        } catch (e) {
+          console.error("Failed to save hidden brands to localStorage", e);
+        }
+        return updated;
+      });
+    }
+  }, []);
+
   const brands = useMemo(() => {
-    const set = new Set<string>(INITIAL_BRANDS);
+    const hiddenSet = new Set(hiddenBrands);
+    const set = new Set<string>();
+    INITIAL_BRANDS.forEach((b) => {
+      if (b && b.trim() && !hiddenSet.has(b.trim())) set.add(b.trim());
+    });
     customBrands.forEach((b) => {
       if (b && b.trim()) set.add(b.trim());
     });
     products.forEach((p) => {
-      if (p.brand && p.brand.trim()) {
+      if (p.brand && p.brand.trim() && p.brand.trim() !== "Без бренда") {
         set.add(p.brand.trim());
       }
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [products, customBrands]);
+  }, [products, customBrands, hiddenBrands]);
 
   // ── Lookups ────────────────────────────────────────────────────────────────
   const getProductBySlug = useCallback(
@@ -1131,6 +1263,8 @@ export function ProductsProvider({ children }: { children: ReactNode }) {
         getProductById,
         brands,
         addBrand,
+        renameBrand,
+        deleteBrand,
         exportCatalog,
         importCatalog,
         refreshProducts: fetchProducts,

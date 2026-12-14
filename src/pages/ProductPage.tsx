@@ -12,10 +12,11 @@ import StarRating from "@/components/ui/StarRating";
 import ProductCard from "@/components/ui/ProductCard";
 import { supabase } from "@/lib/supabase";
 import { formatPrice } from "@/utils/formatPrice";
+import { shareProductLink } from "@/utils/shareProduct";
 
 export default function ProductPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { lang, addToCart, openCart } = useApp();
+  const { lang, addToCart, openCart, showToast } = useApp();
   const { user, openAuthModal } = useAuth();
   const { getProductBySlug, products, loading: productsLoading, upsertProduct } = useProducts();
   const { usdRate } = useCurrency();
@@ -220,31 +221,7 @@ export default function ProductPage() {
     return list;
   }, [product, lang]);
 
-  // Wait for product load only if not available yet and not 404
-  if (!product && (isFetchingDirect || productsLoading) && !notFound) {
-    return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-gray-400">
-          <div className="w-10 h-10 border-3 border-red-500 border-t-transparent rounded-full animate-spin" />
-          <span className="text-sm font-medium">Загрузка товара...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (notFound || !product) return <Navigate to="/404" replace />;
-
-  const related = products.filter((p) => {
-    if (p.id === product.id) return false;
-    const prodCats = (product.categories && product.categories.length > 0)
-      ? product.categories
-      : (product.category ? [product.category] : []);
-    const pCats = (p.categories && p.categories.length > 0)
-      ? p.categories
-      : (p.category ? [p.category] : []);
-    return prodCats.some((c) => pCats.includes(c));
-  }).slice(0, 4);
-
+  // All hooks must be called unconditionally before any early returns (React Rules of Hooks)
   const allImages = useMemo(() => {
     if (product?.images && product.images.length > 0) {
       return product.images.filter((img) => Boolean(img && img.trim() !== ""));
@@ -257,6 +234,7 @@ export default function ProductPage() {
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"desc" | "specs">("desc");
   const [selectedSize, setSelectedSize] = useState<string>(() => product?.sizes?.[0]?.name?.trim() || "");
+  const [shareCopied, setShareCopied] = useState(false);
   const currentProdIdRef = useRef<number | null>(product?.id ?? null);
 
   useEffect(() => {
@@ -280,22 +258,18 @@ export default function ProductPage() {
     }
   }, [product?.id]);
 
-  const selectedSizeOption = product?.sizes?.find((size) => size.name.trim() === selectedSize.trim()) || product?.sizes?.[0];
-  const effectiveSelectedSize = selectedSize.trim() || selectedSizeOption?.name?.trim() || "";
-  const displayedPrice = selectedSizeOption?.price ?? product?.price ?? 0;
-
   useEffect(() => {
     setCurrentImgIndex(0);
   }, [product?.id, product?.slug]);
 
   const handlePrev = useCallback((e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setCurrentImgIndex((prev) => (prev > 0 ? prev - 1 : allImages.length - 1));
+    setCurrentImgIndex((prev) => (allImages.length > 0 ? (prev > 0 ? prev - 1 : allImages.length - 1) : 0));
   }, [allImages.length]);
 
   const handleNext = useCallback((e?: React.MouseEvent) => {
     e?.stopPropagation();
-    setCurrentImgIndex((prev) => (prev < allImages.length - 1 ? prev + 1 : 0));
+    setCurrentImgIndex((prev) => (allImages.length > 0 ? (prev < allImages.length - 1 ? prev + 1 : 0) : 0));
   }, [allImages.length]);
 
   // Keyboard navigation for fullscreen lightbox
@@ -325,6 +299,51 @@ export default function ProductPage() {
     }
     setTouchStartX(null);
   };
+
+  const handleShare = useCallback(async () => {
+    if (!product) return;
+    const res = await shareProductLink({
+      slug: product.slug,
+      title: name,
+      text: `${name} — Minimall`,
+    });
+    if (res.method === "clipboard") {
+      setShareCopied(true);
+      showToast(lang === "uz" ? "Mahsulot havolasi nusxalandi!" : "Ссылка на товар скопирована!");
+      setTimeout(() => setShareCopied(false), 2500);
+    } else if (res.method === "error") {
+      showToast(lang === "uz" ? "Havolani nusxalab bo'lmadi" : "Не удалось скопировать ссылку");
+    }
+  }, [product, name, lang, showToast]);
+
+  // Wait for product load only if not available yet and not 404
+  if (!product && (isFetchingDirect || productsLoading) && !notFound) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-gray-400">
+          <div className="w-10 h-10 border-3 border-red-500 border-t-transparent rounded-full animate-spin" />
+          <span className="text-sm font-medium">Загрузка товара...</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (notFound || !product) return <Navigate to="/404" replace />;
+
+  const related = products.filter((p) => {
+    if (p.id === product.id) return false;
+    const prodCats = (product.categories && product.categories.length > 0)
+      ? product.categories
+      : (product.category ? [product.category] : []);
+    const pCats = (p.categories && p.categories.length > 0)
+      ? p.categories
+      : (p.category ? [p.category] : []);
+    return prodCats.some((c) => pCats.includes(c));
+  }).slice(0, 4);
+
+  const selectedSizeOption = product?.sizes?.find((size) => size.name.trim() === selectedSize.trim()) || product?.sizes?.[0];
+  const effectiveSelectedSize = selectedSize.trim() || selectedSizeOption?.name?.trim() || "";
+  const displayedPrice = selectedSizeOption?.price ?? product?.price ?? 0;
 
   return (
     <main className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
@@ -383,6 +402,35 @@ export default function ProductPage() {
             <li className="text-gray-800 font-medium" aria-current="page">{name}</li>
           </ol>
         </nav>
+
+        {/* Share Button */}
+        <button
+          type="button"
+          onClick={handleShare}
+          aria-label={lang === "uz" ? "Mahsulot bilan ulashish" : "Поделиться товаром"}
+          title={lang === "uz" ? "Havolani nusxalash yoki ulashish" : "Поделиться или скопировать ссылку"}
+          className={`ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl font-bold text-xs sm:text-sm border shadow-2xs transition-all active:scale-95 cursor-pointer shrink-0 ${
+            shareCopied
+              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+              : "bg-white hover:bg-red-50 text-gray-700 hover:text-red-600 border-gray-200 hover:border-red-200"
+          }`}
+        >
+          {shareCopied ? (
+            <>
+              <svg className="w-4 h-4 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+              </svg>
+              <span>{lang === "uz" ? "Nusxalandi" : "Скопировано"}</span>
+            </>
+          ) : (
+            <>
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z" />
+              </svg>
+              <span>{lang === "uz" ? "Ulashish" : "Поделиться"}</span>
+            </>
+          )}
+        </button>
       </div>
 
       <div className="grid lg:grid-cols-2 gap-4 sm:gap-10 mb-8 sm:mb-12">
