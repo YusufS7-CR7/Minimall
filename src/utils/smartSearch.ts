@@ -11,7 +11,7 @@
  */
 
 import type { Product } from "@/data/types";
-import { BRAND_SYNONYMS } from "./brandSearch";
+import { BRAND_SYNONYMS } from "./brandSearch.ts";
 
 // ─── 1. Keyboard Layout Conversion ──────────────────────────────────────────
 
@@ -27,7 +27,11 @@ const EN_TO_RU_MAP: Record<string, string> = {
 
 const RU_TO_EN_MAP: Record<string, string> = {};
 for (const [en, ru] of Object.entries(EN_TO_RU_MAP)) {
-  RU_TO_EN_MAP[ru.toLowerCase()] = en.toLowerCase();
+  // Skip shifted (uppercase Cyrillic) entries. Their lowercase letter is
+  // already mapped by the plain key (e.g. "[" -> "х"), and must not be
+  // overwritten by the shifted key (e.g. "{" -> "Х").
+  if (ru !== ru.toLowerCase()) continue;
+  RU_TO_EN_MAP[ru] = en.toLowerCase();
 }
 
 /** Switch EN -> RU keyboard layout (e.g. "kfkfre" -> "лалаку") */
